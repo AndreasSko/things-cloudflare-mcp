@@ -1,0 +1,10 @@
+node_modules/
+.dev.vars*
+.env*
+.wrangler/
+dist/
+coverage/
+npm-debug.log*
+
+# Deployment config with your own identifiers; copy from wrangler.example.toml
+wrangler.toml

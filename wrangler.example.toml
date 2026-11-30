@@ -1,0 +1,46 @@
+# Copy this file to wrangler.toml and fill in your own values before deploying.
+# wrangler.toml is gitignored because it carries your deployment's identifiers.
+name = "things-cloudflare-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-06-28"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+# Create with: npm exec -- wrangler kv namespace create OAUTH_KV
+id = "<your-oauth-kv-namespace-id>"
+
+[[ratelimits]]
+name = "OAUTH_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 6, period = 60 }
+
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "AccountDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AccountDurableObject"]
+
+[observability]
+enabled = true
+# Query-string redaction is set via the Cloudflare API; Wrangler 4.105
+# does not accept that setting here. Verify it after future deployments.
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[vars]
+# Re-run `npm run types` after changing vars so generated env types stay in sync.
+THINGS_TIMEZONE = "Europe/Berlin"
+MCP_PUBLIC_URL = "https://your-worker.your-subdomain.workers.dev/mcp"
+# Only this GitHub account may sign in through OAuth.
+GITHUB_ALLOWED_USER_ID = "<your-github-numeric-user-id>"
+AUTO_SYNC_ENABLED = "true"
+# Comma-separated hosts whose OAuth client-ID-metadata URLs are accepted.
+# ChatGPT and Claude both use one; drop a host to refuse that client.
+OAUTH_ALLOWED_CLIENT_HOSTS = "chatgpt.com,claude.ai"
+# Writes are gated by ENABLE_WRITE_TOOLS and WRITE_DRY_RUN and authorized by the
+# bearer token or OAuth mcp:write scope. Set those at deploy time.

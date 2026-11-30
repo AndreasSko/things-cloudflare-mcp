@@ -1,0 +1,24 @@
+{
+  "name": "things-cloudflare-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "types": "wrangler types"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.16.20",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@types/node": "^26.0.1",
+    "agents": "^0.17.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9",
+    "wrangler": "^4.105.0"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.1.0"
+  }
+}
