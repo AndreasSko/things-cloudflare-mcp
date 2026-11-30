@@ -1,0 +1,23 @@
+# Test-only Worker configuration. Keeping it in test/ prevents Wrangler from
+# loading the real root .dev.vars while the fake Cloud bindings are exercised.
+name = "things-cloudflare-mcp-test"
+main = "../src/index.ts"
+compatibility_date = "2026-06-28"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "00000000000000000000000000000000"
+
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "AccountDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AccountDurableObject"]
+
+[vars]
+THINGS_TIMEZONE = "Europe/Berlin"
+MCP_PUBLIC_URL = "https://worker.local/mcp"
+GITHUB_ALLOWED_USER_ID = "1000001"
