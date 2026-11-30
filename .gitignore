@@ -7,4 +7,4 @@ coverage/
 npm-debug.log*
 
 # Deployment config with your own identifiers; copy from wrangler.example.toml
-wrangler.toml
+/wrangler.toml

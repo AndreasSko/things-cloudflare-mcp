@@ -6,7 +6,7 @@ A short runbook for deploying and running the server.
 
 ```bash
 npm run typecheck && npm test
-npm exec -- wrangler deploy
+npx wrangler deploy
 curl -sS https://your-worker.workers.dev/health
 curl -sS -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
   https://your-worker.workers.dev/internal/diagnostics
@@ -14,10 +14,10 @@ curl -sS -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
 
 Secrets (`THINGS_EMAIL`, `THINGS_PASSWORD`, `MCP_BEARER_TOKEN`,
 `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`) are set with
-`wrangler secret put`. Non-secret vars (`THINGS_TIMEZONE`, `AUTO_SYNC_ENABLED`,
-`GITHUB_ALLOWED_USER_ID`, `OAUTH_ALLOWED_CLIENT_HOSTS`, `MCP_PUBLIC_URL`) live
-in `wrangler.toml` (copy it from `wrangler.example.toml`); re-run
-`npm run types` after changing them.
+`npx wrangler secret put`. Non-secret vars (`THINGS_TIMEZONE`,
+`AUTO_SYNC_ENABLED`, `GITHUB_ALLOWED_USER_ID`, `OAUTH_ALLOWED_CLIENT_HOSTS`,
+`MCP_PUBLIC_URL`) live in `wrangler.toml` (copy it from
+`wrangler.example.toml`); re-run `npm run types` after changing them.
 
 Query-string redaction for logs is set via the Cloudflare API, not Wrangler.
 Verify it after deploys, since OAuth callback URLs carry authorization codes.
