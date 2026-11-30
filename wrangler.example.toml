@@ -5,10 +5,10 @@ main = "src/index.ts"
 compatibility_date = "2026-06-28"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
+# Holds OAuth grants for ChatGPT/Claude sign-in. Leave out the id: the first
+# `npx wrangler deploy` creates the namespace and writes its id back here.
 [[kv_namespaces]]
 binding = "OAUTH_KV"
-# Create with: npm exec -- wrangler kv namespace create OAUTH_KV
-id = "<your-oauth-kv-namespace-id>"
 
 [[ratelimits]]
 name = "OAUTH_RATE_LIMITER"
@@ -34,13 +34,19 @@ invocation_logs = true
 
 [vars]
 # Re-run `npm run types` after changing vars so generated env types stay in sync.
+# Time zone for relative dates like "today".
 THINGS_TIMEZONE = "Europe/Berlin"
-MCP_PUBLIC_URL = "https://your-worker.your-subdomain.workers.dev/mcp"
+AUTO_SYNC_ENABLED = "true"
+
+# Writes stay off until ENABLE_WRITE_TOOLS is "true", and only return previews
+# until WRITE_DRY_RUN is "false".
+# ENABLE_WRITE_TOOLS = "true"
+# WRITE_DRY_RUN = "false"
+
+# ChatGPT/Claude sign-in only. The URL `npx wrangler deploy` prints, plus /mcp.
+MCP_PUBLIC_URL = "https://things-cloudflare-mcp.your-subdomain.workers.dev/mcp"
 # Only this GitHub account may sign in through OAuth.
 GITHUB_ALLOWED_USER_ID = "<your-github-numeric-user-id>"
-AUTO_SYNC_ENABLED = "true"
 # Comma-separated hosts whose OAuth client-ID-metadata URLs are accepted.
 # ChatGPT and Claude both use one; drop a host to refuse that client.
 OAUTH_ALLOWED_CLIENT_HOSTS = "chatgpt.com,claude.ai"
-# Writes are gated by ENABLE_WRITE_TOOLS and WRITE_DRY_RUN and authorized by the
-# bearer token or OAuth mcp:write scope. Set those at deploy time.
