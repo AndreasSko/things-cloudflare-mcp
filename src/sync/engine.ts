@@ -501,7 +501,12 @@ function projectTaskNote(sql: Sql, uuid: string, operation: number, payload: Rec
   const previous = delta ? sql.exec<{ notes_text: string | null }>(
     "SELECT notes_text FROM tasks WHERE id = ? LIMIT 1", uuid).toArray()[0]?.notes_text : undefined;
   const decoded = decodeThingsNote(wire, previous);
-  if (!decoded.ok) throw Object.assign(new Error(`Note projection failed for ${uuid}`), { name: `note_${decoded.code}` });
+  if (!decoded.ok) {
+    if (decoded.code === "unsupported_note" || decoded.code === "missing_note_base") {
+      return previous ?? "";
+    }
+    throw Object.assign(new Error(`Note projection failed for ${uuid}`), { name: `note_${decoded.code}` });
+  }
   return decoded.text;
 }
 
