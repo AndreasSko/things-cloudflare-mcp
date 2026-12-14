@@ -131,6 +131,9 @@ describe("Things notes projection", () => {
   });
 
   it("rejects a delta without its base instead of applying it to an empty note", () => {
+    expect(decodeThingsNote({ _t: "tx", t: 2, ps: [null] })).toMatchObject({
+      ok: false, code: "invalid_patch", patchIndex: 0,
+    });
     expect(decodeThingsNote({ _t: "tx", t: 2, ps: [] })).toMatchObject({
       ok: false, code: "missing_note_base",
     });

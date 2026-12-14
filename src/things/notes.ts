@@ -84,6 +84,12 @@ export function decodeThingsNote(
   if (!Array.isArray(wire.ps)) {
     return failure("invalid_note", "A note delta must contain a patch array");
   }
+  // Check the patch shape first, so a malformed delta fails the same way
+  // whether or not its base is known.
+  const malformed = wire.ps.findIndex((patch) => !isNotePatch(patch));
+  if (malformed !== -1) {
+    return failure("invalid_patch", "A note patch requires text, byte offsets, and a checksum", malformed);
+  }
   if (typeof currentText !== "string") {
     return failure("missing_note_base", "A note delta requires previously decoded text");
   }
@@ -103,13 +109,7 @@ function applyNotePatches(
   let bytes = encoder.encode(currentText);
   for (let patchIndex = 0; patchIndex < patches.length; patchIndex += 1) {
     const patch: unknown = patches[patchIndex];
-    if (
-      !isObject(patch) ||
-      typeof patch.r !== "string" ||
-      !isNonnegativeInteger(patch.p) ||
-      !isNonnegativeInteger(patch.l) ||
-      !isChecksum(patch.ch)
-    ) {
+    if (!isNotePatch(patch)) {
       return failure("invalid_patch", "A note patch requires text, byte offsets, and a checksum", patchIndex);
     }
     if (!isValidUnicode(patch.r)) {
@@ -136,6 +136,11 @@ function applyNotePatches(
   // Every input string and patch boundary was validated before decoding. Keep
   // fatal decoding as a second check against malformed UTF-8; preserve a BOM.
   return success(decoder.decode(bytes), source, validatedBaseChecksums + patches.length);
+}
+
+function isNotePatch(patch: unknown): patch is { p: number; l: number; r: string; ch: number } {
+  return isObject(patch) && typeof patch.r === "string" && isNonnegativeInteger(patch.p) &&
+    isNonnegativeInteger(patch.l) && isChecksum(patch.ch);
 }
 
 export function crc32Utf8(text: string): number {
