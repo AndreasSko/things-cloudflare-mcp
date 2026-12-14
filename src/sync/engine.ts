@@ -438,7 +438,7 @@ function foldSlot(
           entry.uuid,
           mergePayload(sql, "tasks", entry.uuid, entry.operation, entry.payload),
           input.historyIndex,
-          projectTaskNote(sql, entry.uuid, entry.operation, entry.payload),
+          projectTaskNote(sql, input.runId, entry.uuid, entry.operation, entry.payload),
         );
         break;
       case EntityType.Area:
@@ -494,15 +494,41 @@ function mergePayload(
   return { ...JSON.parse(previous.payload_json) as Record<string, unknown>, ...payload };
 }
 
-function projectTaskNote(sql: Sql, uuid: string, operation: number, payload: Record<string, unknown>): string | null {
-  if (!Object.hasOwn(payload, "nt")) return operation === HistoryOperation.Create ? "" : null;
+const KEEP_NOTE = Symbol("keep note");
+
+/**
+ * Returns the projected text, KEEP_NOTE when the entry leaves the note as it
+ * was, or null when the note is unknown.
+ */
+function projectTaskNote(
+  sql: Sql,
+  runId: string,
+  uuid: string,
+  operation: number,
+  payload: Record<string, unknown>,
+): string | null | typeof KEEP_NOTE {
+  if (!Object.hasOwn(payload, "nt")) return operation === HistoryOperation.Create ? "" : KEEP_NOTE;
   const wire = payload.nt;
   const delta = wire !== null && typeof wire === "object" && "t" in wire && wire.t === 2;
   const previous = delta ? sql.exec<{ notes_text: string | null }>(
     "SELECT notes_text FROM tasks WHERE id = ? LIMIT 1", uuid).toArray()[0]?.notes_text : undefined;
   const decoded = decodeThingsNote(wire, previous);
-  if (!decoded.ok) throw Object.assign(new Error(`Note projection failed for ${uuid}`), { name: `note_${decoded.code}` });
-  return decoded.text;
+  if (decoded.ok) return decoded.text;
+  // Old histories contain note formats we cannot read, and a delta on top of
+  // such a note has no base. Skipping them must not stop the whole sync, but
+  // the note must read as unknown, never as empty: append/prepend refuse an
+  // unknown base instead of overwriting the real note. Corrupt data still fails.
+  if (decoded.code === "unsupported_note" || decoded.code === "missing_note_base") {
+    sql.exec(
+      `INSERT INTO sync_events (run_id, level, code, message)
+        VALUES (?, 'warn', ?, ?)`,
+      runId,
+      `note_${decoded.code}`,
+      `Notes for ${uuid} could not be decoded and are marked unknown`,
+    );
+    return null;
+  }
+  throw Object.assign(new Error(`Note projection failed for ${uuid}`), { name: `note_${decoded.code}` });
 }
 
 function upsertTask(
@@ -510,7 +536,7 @@ function upsertTask(
   uuid: string,
   payload: Record<string, unknown>,
   historyIndex: number,
-  notesText: string | null,
+  notesText: string | null | typeof KEEP_NOTE,
 ): void {
   const sr = optionalNumber(payload.sr);
   const tir = optionalNumber(payload.tir);
@@ -539,7 +565,7 @@ function upsertTask(
         tr = excluded.tr,
         ix = excluded.ix,
         payload_json = excluded.payload_json,
-        notes_text = COALESCE(excluded.notes_text, tasks.notes_text),
+        notes_text = CASE WHEN ? THEN tasks.notes_text ELSE excluded.notes_text END,
         deleted_at = NULL,
         deleted_by_history_index = NULL,
         updated_at = CURRENT_TIMESTAMP`,
@@ -561,7 +587,8 @@ function upsertTask(
     booleanToInteger(payload.tr),
     optionalScalarString(payload.ix),
     JSON.stringify(payload),
-    notesText,
+    notesText === KEEP_NOTE ? null : notesText,
+    notesText === KEEP_NOTE ? 1 : 0,
   );
 
   sql.exec("DELETE FROM task_tags WHERE task_id = ?", uuid);

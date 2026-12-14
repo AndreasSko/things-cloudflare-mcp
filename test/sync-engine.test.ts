@@ -663,6 +663,42 @@ describe("milestone 6 sync engine", () => {
     expect(state.cursor).toBe("0");
   });
 
+  it("marks notes it cannot decode as unknown and keeps syncing", async () => {
+    const markup = '<note xml:space="preserve"><b>formatted</b></note>';
+    installFakeThingsCloud({ historyKeys: ["unknown-notes"], histories: {
+      "unknown-notes": historyFromSlots([
+        { created: { t: 0, e: "Task6", p: { tt: "Created", st: 1, ss: 0, nt: markup } } },
+        { replaced: { t: 0, e: "Task6", p: { tt: "Replaced", st: 1, ss: 0,
+          nt: { _t: "tx", t: 1, v: "Old", ch: crc32Utf8("Old") } } } },
+        { replaced: { t: 1, e: "Task6", p: { nt: markup } } },
+        { replaced: { t: 1, e: "Task6", p: { nt: { _t: "tx", t: 2,
+          ps: [{ p: 0, l: 0, r: "x", ch: 0 }] } } } },
+        { replaced: { t: 1, e: "Task6", p: { tt: "Renamed" } } },
+        { restored: { t: 0, e: "Task6", p: { tt: "Restored", st: 1, ss: 0, nt: markup } } },
+        { restored: { t: 1, e: "Task6", p: { nt: { _t: "tx", t: 1, v: "Fresh", ch: crc32Utf8("Fresh") } } } },
+      ]),
+    } });
+    const stub = accountStub("unknown-notes");
+    expect(await (await stub.fetch("https://account.local/sync")).json()).toMatchObject({
+      ok: true, status: "success", endIndex: 7,
+    });
+    const state = await runInDurableObject(stub, (_instance, durable) => ({
+      notes: durable.storage.sql.exec("SELECT id, notes_text FROM tasks ORDER BY id").toArray(),
+      events: durable.storage.sql.exec("SELECT level, code FROM sync_events ORDER BY id").toArray(),
+    }));
+    expect(state.notes).toEqual([
+      { id: "created", notes_text: null },
+      { id: "replaced", notes_text: null },
+      { id: "restored", notes_text: "Fresh" },
+    ]);
+    expect(state.events).toEqual([
+      { level: "warn", code: "note_unsupported_note" },
+      { level: "warn", code: "note_unsupported_note" },
+      { level: "warn", code: "note_missing_note_base" },
+      { level: "warn", code: "note_unsupported_note" },
+    ]);
+  });
+
   it("fails closed when the selected history disappears without reading a replacement at the old cursor", async () => {
     installFakeThingsCloud({ historyKeys: ["gone"], histories: {
       gone: historyFromSlots([taskSlot("old-task", "Old task")]),
