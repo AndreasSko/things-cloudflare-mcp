@@ -29,6 +29,40 @@ Writes are off until `ENABLE_WRITE_TOOLS=true`. They run as dry runs while
 once reads look correct, and consider leaving `WRITE_DRY_RUN=true` for a first
 pass to inspect drafts.
 
+## Things Cloud compatibility stop
+
+A newly observed unsupported response schema, history discriminator (including a
+new version of a known prefix), or history operation durably blocks all live
+commands, including batches. An explicit incompatible response schema or malformed
+history entry stops that sync before the page is folded. Unknown entity/operation
+entries are skipped in the read projection; the latch is stored atomically with
+the page cursor. Dry runs, read-only diagnostics and background refresh remain
+available where the known protocol permits them. Cached read results are
+marked stale because the projection may be incomplete. The diagnostics field
+`writeCompatibility` reports `blocked` and the first reason; writes return
+`write_compatibility_blocked`. A successful, empty or later compatible poll,
+log pruning, and snapshot restore do not clear the latch. Historical warning
+rows are not retroactively latched.
+
+The guard also checks object-form history-key responses and captured history
+tails during restore. If the commit response itself is incompatible, Things
+may already have applied the command. Its outcome remains unknown, and the
+block prevents further live commands. Inspect the task in Things before
+considering another write. Replaying the same command ID never resends it.
+
+The response `schema` field in existing fixtures is 1; the outgoing commit
+header `Schema: 301` is a different value and is not evidence of compatibility.
+Legacy responses may omit the field. This guard cannot detect a semantic change
+that leaves all observed version markers and envelope shapes unchanged. It is
+not proof of Things 3.26 compatibility.
+
+If blocked, keep `ENABLE_WRITE_TOOLS=false` while investigating. Back up the
+original Things database, verify the upstream protocol with a separate test
+account and fixtures, update the supported formats, and review/rebuild the
+derived mirror before explicitly clearing the `write_compatibility_block` row
+in `sync_state` through an operator-controlled repair. Never clear it just
+because the latest sync reports success. There is no MCP bypass or reset tool.
+
 ## Free-tier quotas
 
 On the Workers Free plan a SQLite-backed Durable Object allows about

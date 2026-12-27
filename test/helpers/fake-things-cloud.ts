@@ -62,6 +62,7 @@ interface FakeThingsCloudOptions {
   histories?: Record<string, FakeHistory>;
   failures?: QueuedFailure[];
   applyCommits?: boolean;
+  commitSchema?: number;
 }
 
 let activeFetchSpy: ReturnType<typeof vi.spyOn> | undefined;
@@ -175,7 +176,7 @@ export function installFakeThingsCloud(options: FakeThingsCloudOptions = {}) {
             history.pages[head] = { "current-item-index": head, items: [body as HistorySlot], schema: 1 };
             history.meta = { latestServerIndex: head + 1 };
           }
-          return jsonResponse({ "server-head-index": head + 1 });
+          return jsonResponse({ "server-head-index": head + 1, schema: options.commitSchema });
         }
       }
 

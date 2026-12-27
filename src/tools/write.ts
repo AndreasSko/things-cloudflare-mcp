@@ -1,3 +1,4 @@
+import { latchWriteCompatibilityBlock, readWriteCompatibilityBlock, WRITE_COMPATIBILITY_ERROR, WRITE_COMPATIBILITY_MESSAGE } from "../sync/compatibility";
 import { createThingsClient, ThingsClientError } from "../things/client";
 import { decodeThingsNote } from "../things/notes";
 import { encodeBase58 } from "../things/identifiers";
@@ -516,6 +517,9 @@ export async function runLiveWriteTool(
   // after a write fills the lifetime budget. They never issue another POST.
   const replay = await replayKnownLiveCommand(sql, request);
   if (replay !== null) return replay;
+  if (readWriteCompatibilityBlock(sql) !== null) {
+    return writeError(WRITE_COMPATIBILITY_ERROR, WRITE_COMPATIBILITY_MESSAGE);
+  }
   const fingerprint = await requestFingerprint(request);
   if (!env.THINGS_EMAIL || !env.THINGS_PASSWORD) {
     return writeError("things_credentials_missing", "Things Cloud credentials are required for live writes.");
@@ -537,7 +541,16 @@ export async function runLiveWriteTool(
   const client = createThingsClient(env.THINGS_EMAIL, env.THINGS_PASSWORD, {
     ...(env.THINGS_BASE_URL ? { baseUrl: env.THINGS_BASE_URL } : {}),
   });
-  const remoteHead = await client.getHistoryMeta(ancestor.historyKeyId);
+  let remoteHead;
+  try {
+    remoteHead = await client.getHistoryMeta(ancestor.historyKeyId);
+  } catch (error) {
+    if (error instanceof ThingsClientError && error.code === "unsupported_history_schema") {
+      latchWriteCompatibilityBlock(sql, "unsupported_history_schema");
+      return writeError(WRITE_COMPATIBILITY_ERROR, WRITE_COMPATIBILITY_MESSAGE);
+    }
+    throw error;
+  }
   if (remoteHead.latestServerIndex !== ancestor.serverIndex) {
     return writeError("write_head_changed", "Things changed since the local mirror synced; retry after syncing.");
   }
@@ -553,6 +566,11 @@ export async function runLiveWriteTool(
   }
   const auditId = request.name === "create_task" ? taskId : crypto.randomUUID();
   const expectedFields = await expectedWriteFieldHashes(command);
+  // Re-check after async preflight and hashing, before reserving/dispatching
+  // the single upstream POST. The account DO serializes sync and writes.
+  if (readWriteCompatibilityBlock(sql) !== null) {
+    return writeError(WRITE_COMPATIBILITY_ERROR, WRITE_COMPATIBILITY_MESSAGE);
+  }
   try {
     recordWriteAudit(sql, request.name, command, "live", "pending", auditId, {
       commandId, fingerprint, taskId, expectedFields,
@@ -566,6 +584,9 @@ export async function runLiveWriteTool(
   try {
     commit = await client.commitHistory(ancestor.historyKeyId, ancestor.serverIndex, command.payload.body);
   } catch (error) {
+    if (error instanceof ThingsClientError && error.code === "unsupported_history_schema") {
+      latchWriteCompatibilityBlock(sql, "unsupported_history_schema");
+    }
     // A pending reservation is also an uncertainty marker if this update fails.
     // Never retry an uncertain POST, even if the error looked like a timeout.
     let auditWarning: string | undefined;

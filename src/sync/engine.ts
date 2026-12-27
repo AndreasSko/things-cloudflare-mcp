@@ -1,3 +1,4 @@
+import { historyEntryBlockReason, latchWriteCompatibilityBlock } from "./compatibility";
 import { createThingsClient, ThingsClientError, type ThingsClient } from "../things/client";
 import { decodeThingsNote } from "../things/notes";
 import {
@@ -229,6 +230,9 @@ export async function syncNow(
     // continue a different history at this history's cursor.
     const errorCode = historyKeyId !== null && error instanceof ThingsClientError && String(error.code) === "404"
       ? "history_rebuild_required" : syncErrorCode(error);
+    if (errorCode === "unsupported_history_schema") {
+      latchWriteCompatibilityBlock(ctx.storage.sql, "unsupported_history_schema");
+    }
     if (errorCode === "history_rebuild_required") {
       setSyncState(ctx.storage.sql, "mirror_integrity_error", errorCode);
     }
@@ -406,6 +410,19 @@ function foldSlot(
 
   for (const entry of parseHistorySlot(input.slot)) {
     itemsProcessed += 1;
+    const reason = historyEntryBlockReason(entry.originalEntityType, entry.operation);
+    if (reason !== null) {
+      latchWriteCompatibilityBlock(sql, reason);
+      unknownItems += 1;
+      if (reason === "unsupported_history_operation") continue;
+      sql.exec(
+        `INSERT INTO sync_events (run_id, level, code, message)
+          VALUES (?, 'warn', 'unknown_item_kind', ?)`,
+        input.runId,
+        `Unknown Things entity type ${entry.originalEntityType} for ${entry.uuid}`,
+      );
+      continue;
+    }
     if (isTombstoneEntity(entry.entityType, entry.payload)) {
       softDeleteById(sql, tombstoneDeletedId(entry.payload), input.historyIndex);
       continue;
@@ -415,6 +432,7 @@ function foldSlot(
     if (entry.originalEntityType === "Settings4" || entry.originalEntityType === "Settings5") continue;
 
     if (!entry.isKnownEntityType) {
+      latchWriteCompatibilityBlock(sql, "unsupported_history_entity");
       unknownItems += 1;
       sql.exec(
         `INSERT INTO sync_events (run_id, level, code, message)
