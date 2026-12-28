@@ -1,3 +1,4 @@
+import { latchWriteCompatibilityBlock, readWriteCompatibilityBlock, WRITE_COMPATIBILITY_ERROR, WRITE_COMPATIBILITY_MESSAGE } from "./sync/compatibility";
 import { DurableObject } from "cloudflare:workers";
 import { getThingsConfigStatus, type ThingsConfigStatus, type WorkerEnv } from "./env";
 import { jsonResponse, notFound } from "./http";
@@ -133,6 +134,10 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
         const restored = await applyMirrorSnapshotDiff(this.ctx, snapshot, { headVerification });
         return jsonResponse({ ok: true, ...restored });
       } catch (error) {
+        if (error instanceof ThingsClientError && error.code === "unsupported_history_schema") {
+          latchWriteCompatibilityBlock(this.ctx.storage.sql, "unsupported_history_schema");
+          return jsonResponse({ error: WRITE_COMPATIBILITY_ERROR }, { status: 409 });
+        }
         if (error instanceof MirrorRestoreError) return jsonResponse({ error: error.code }, { status: 409 });
         if (error instanceof ThingsClientError && error.retryAt !== undefined) {
           this.setSyncState("sync_retry_at", String(error.retryAt));
@@ -203,7 +208,17 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
       }
       return replay;
     }
+    if (readWriteCompatibilityBlock(sql) !== null) {
+      return { isError: true, error: {
+        code: WRITE_COMPATIBILITY_ERROR, message: WRITE_COMPATIBILITY_MESSAGE,
+      } };
+    }
     const preWriteSync = await this.serializedSyncNow("pre_write");
+    if (readWriteCompatibilityBlock(sql) !== null) {
+      return { isError: true, error: {
+        code: WRITE_COMPATIBILITY_ERROR, message: WRITE_COMPATIBILITY_MESSAGE,
+      } };
+    }
     if (!preWriteSync.ok || preWriteSync.status !== "success") {
       return { isError: true, error: {
         code: "write_mirror_incomplete",
@@ -250,6 +265,14 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
       return { status: "sync_unavailable", freshness, warning: "mirror_rebuild_required", diagnostics: await this.buildDiagnostics() };
     }
 
+    if (readWriteCompatibilityBlock(this.ctx.storage.sql) !== null) {
+      return {
+        status: mirror.empty ? "sync_unavailable" : "cached_stale",
+        freshness: { ...freshness, fresh: false },
+        warning: WRITE_COMPATIBILITY_ERROR,
+        ...(mirror.empty ? { diagnostics: await this.buildDiagnostics() } : {}),
+      };
+    }
     if (freshness.fresh) {
       return {
         status: "cached",
@@ -300,9 +323,18 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
       };
     }
 
+    const updatedMirror = this.getMirrorState();
+    if (readWriteCompatibilityBlock(this.ctx.storage.sql) !== null) {
+      return {
+        status: updatedMirror.empty ? "sync_unavailable" : "cached_stale",
+        freshness: { ...this.getFreshness(updatedMirror), fresh: false },
+        warning: WRITE_COMPATIBILITY_ERROR,
+        ...(updatedMirror.empty ? { diagnostics: await this.buildDiagnostics() } : {}),
+      };
+    }
     return {
       status: "cached",
-      freshness: this.getFreshness(this.getMirrorState()),
+      freshness: this.getFreshness(updatedMirror),
     };
   }
 
@@ -408,6 +440,7 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
   private async buildDiagnostics(): Promise<AccountDiagnostics> {
     const mirror = this.getMirrorState();
     const nextAlarmTime = await this.ctx.storage.getAlarm();
+    const compatibilityBlock = readWriteCompatibilityBlock(this.ctx.storage.sql);
     return {
       ok: true,
       config: {
@@ -444,6 +477,7 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
       classifier: this.getClassifierDiagnostics(),
       freshness: this.getFreshness(mirror),
       syncInProgress: this.syncInProgress,
+      writeCompatibility: { blocked: compatibilityBlock !== null, reason: compatibilityBlock },
       recentSyncErrors: this.getRecentSyncErrors(),
     };
   }
@@ -488,7 +522,8 @@ export class AccountDurableObject extends DurableObject<WorkerEnv> {
       !Number.isNaN(syncedAtMs) &&
       Date.now() - syncedAtMs <= FRESH_MIRROR_MAX_AGE_MS &&
       mirror.serverHead !== null &&
-      mirror.serverIndex === mirror.serverHead && this.getSyncStateValue("mirror_integrity_error") === null;
+      mirror.serverIndex === mirror.serverHead && this.getSyncStateValue("mirror_integrity_error") === null &&
+      readWriteCompatibilityBlock(this.ctx.storage.sql) === null;
 
     return {
       fresh,
@@ -1251,6 +1286,7 @@ interface AccountDiagnostics {
   freshness: ReadFreshness;
   syncInProgress: boolean;
   recentSyncErrors: RecentSyncError[];
+  writeCompatibility: { blocked: boolean; reason: string | null };
 }
 
 interface SelectedHistoryDiagnostics {
@@ -1338,7 +1374,8 @@ function isTerminalSyncError(errorCode: string | null): boolean {
     errorCode === "mirror_rebuild_required" ||
     errorCode === "empty_history_keys" ||
     errorCode === "malformed_json" ||
-    errorCode === "unexpected_response"
+    errorCode === "unexpected_response" ||
+    errorCode === "unsupported_history_schema"
   );
 }
 

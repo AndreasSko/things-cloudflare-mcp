@@ -39,6 +39,7 @@ export type ErrorCode =
   | "network"
   | "timeout"
   | "unexpected_response"
+  | "unsupported_history_schema"
   | "invalid_password_header";
 
 export interface SelectedHistory {
@@ -83,6 +84,22 @@ interface RawHistoryMetaResponse {
 
 interface CommitHistoryResponse {
   "server-head-index"?: unknown;
+}
+
+// Only the existing response-envelope schema in our protocol fixtures is
+// supported. The outbound commit header (301) is not a response schema.
+// Older endpoints omit this field; omission alone is not proof of a change.
+function assertSupportedResponseSchema(response: unknown): void {
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    throw new ThingsClientError("Things Cloud response has an unsupported structure", {
+      code: "unsupported_history_schema",
+    });
+  }
+  if (Object.hasOwn(response, "schema") && (response as { schema?: unknown }).schema !== 1) {
+    throw new ThingsClientError("Things Cloud advertised an unsupported response schema", {
+      code: "unsupported_history_schema",
+    });
+  }
 }
 
 interface ThingsClientOptions {
@@ -145,7 +162,8 @@ export function isTerminalError(code: ErrorCode): boolean {
     code === 404 ||
     code === "empty_history_keys" ||
     code === "malformed_json" ||
-    code === "unexpected_response"
+    code === "unexpected_response" ||
+    code === "unsupported_history_schema"
   );
 }
 
@@ -326,6 +344,7 @@ export function createThingsClient(
     const response = await requestJson<AccountVerifyResponse>(
       `/account/${encodeURIComponent(email)}`,
     );
+    assertSupportedResponseSchema(response);
     if (
       typeof response["history-key"] === "string" &&
       response["history-key"].length > 0
@@ -351,6 +370,7 @@ export function createThingsClient(
       }
       throw error;
     }
+    if (!Array.isArray(response)) assertSupportedResponseSchema(response);
     const keys = extractHistoryKeyIds(response).filter((key) => key.length > 0);
     if (keys.length === 0 && accountHistoryKey !== undefined) {
       return [accountHistoryKey];
@@ -367,13 +387,14 @@ export function createThingsClient(
     const meta = await requestJson<RawHistoryMetaResponse>(
       `/history/${encodeURIComponent(historyId)}`,
     );
+    assertSupportedResponseSchema(meta);
     const latestServerIndex =
       typeof meta["latest-server-index"] === "number"
         ? meta["latest-server-index"]
         : meta["server-head"];
     if (typeof latestServerIndex !== "number") {
       throw new ThingsClientError("Things Cloud history metadata was invalid", {
-        code: "unexpected_response",
+        code: "unsupported_history_schema",
       });
     }
     return { latestServerIndex };
@@ -438,9 +459,10 @@ export function createThingsClient(
       },
     );
 
+    assertSupportedResponseSchema(response);
     if (typeof response["server-head-index"] !== "number") {
       throw new ThingsClientError("Things Cloud commit response was invalid", {
-        code: "unexpected_response",
+        code: "unsupported_history_schema",
       });
     }
 
@@ -456,10 +478,22 @@ export function createThingsClient(
         String(startIndex),
       )}`,
     );
+    assertSupportedResponseSchema(page);
     if (!Array.isArray(page.items) || typeof page["current-item-index"] !== "number") {
       throw new ThingsClientError("Things Cloud history page was invalid", {
-        code: "unexpected_response",
+        code: "unsupported_history_schema",
       });
+    }
+    // A changed envelope must not reach the permissive projection.
+    for (const slot of page.items) {
+      if (!slot || typeof slot !== "object" || Array.isArray(slot) ||
+          Object.values(slot).some(entry => !entry || typeof entry !== "object" ||
+            (typeof entry.e !== "number" && typeof entry.e !== "string") ||
+            typeof entry.t !== "number" || !entry.p || typeof entry.p !== "object" || Array.isArray(entry.p))) {
+        throw new ThingsClientError("Things Cloud history entry has an unsupported structure", {
+          code: "unsupported_history_schema",
+        });
+      }
     }
     return page;
   }

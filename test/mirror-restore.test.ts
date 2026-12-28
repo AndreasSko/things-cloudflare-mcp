@@ -135,6 +135,19 @@ describe("atomic operator mirror restore", () => {
     });
   });
 
+  it.each([
+    ["Task999", 1, "unsupported_history_entity"],
+    ["Task6", 99, "unsupported_history_operation"],
+  ] as const)("blocks writes when restoring %s operation %i", async (e, t, reason) => {
+    await withObject("tail-" + reason, async ctx => {
+      initialize(ctx);
+      await applyMirrorSnapshotDiff(ctx, { ...snapshot([task("new")]), serverIndex: 11,
+        historyTail: { startIndex: 10, items: [{ new: { e, t, p: {} } }] } });
+      expect(ctx.storage.sql.exec("SELECT value FROM sync_state WHERE key='write_compatibility_block'").toArray())
+        .toEqual([{ value: reason }]);
+    });
+  });
+
   it("advances only over a pinned contiguous tail and preserves bounded raw history", async () => {
     await withObject("tail", async ctx => {
       initialize(ctx);

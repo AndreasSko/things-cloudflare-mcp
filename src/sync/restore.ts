@@ -1,3 +1,4 @@
+import { historyEntryBlockReason, LATCH_COMPATIBILITY_SQL, WRITE_COMPATIBILITY_BLOCK_KEY } from "./compatibility";
 import type { HistorySlot } from "../things/types";
 type SqlValue = string | number | null;
 type SnapshotRow = Record<string, SqlValue>;
@@ -196,6 +197,17 @@ export async function applyMirrorSnapshotDiff(
     }
     if (snapshot.historyTail !== undefined) {
       const tail = snapshot.historyTail;
+      // Restored slots advance the cursor without passing through the sync fold.
+      // Charge the latch to the same atomic restore budget as the cursor.
+      checkTail: for (const slot of tail.items) {
+        for (const entry of Object.values(slot)) {
+          const reason = historyEntryBlockReason(entry.e, entry.t);
+          if (reason !== null) {
+            execute(LATCH_COMPATIBILITY_SQL, WRITE_COMPATIBILITY_BLOCK_KEY, reason);
+            break checkTail;
+          }
+        }
+      }
       tail.items.forEach((slot, offset) => {
         const index = tail.startIndex + offset;
         // A collision aborts the transaction: never silently skip a slot while
