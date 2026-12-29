@@ -1343,6 +1343,7 @@ interface RecentSyncError {
 }
 
 interface SyncRunDiagnosticsSummary {
+  compatibilityIssue?: NonNullable<ThingsClientError["compatibilityIssue"]>;
   requests: number;
   unknownItems: number;
   retention?: {
@@ -1399,6 +1400,7 @@ function parseDiagnosticsSummary(value: string | null): SyncRunDiagnosticsSummar
 
   try {
     const diagnostics = JSON.parse(value) as {
+      compatibilityIssue?: SyncRunDiagnosticsSummary["compatibilityIssue"];
       requests?: unknown[];
       unknownItems?: number;
       retention?: SyncRunDiagnosticsSummary["retention"];
@@ -1409,6 +1411,7 @@ function parseDiagnosticsSummary(value: string | null): SyncRunDiagnosticsSummar
       unknownItems:
         typeof diagnostics.unknownItems === "number" ? diagnostics.unknownItems : 0,
     };
+    if (diagnostics.compatibilityIssue) summary.compatibilityIssue = diagnostics.compatibilityIssue;
     if (diagnostics.retention !== undefined) {
       summary.retention = diagnostics.retention;
     }

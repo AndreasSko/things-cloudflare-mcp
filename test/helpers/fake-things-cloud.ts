@@ -173,7 +173,7 @@ export function installFakeThingsCloud(options: FakeThingsCloudOptions = {}) {
           if (options.applyCommits) {
             // Behave like the real service: the commit becomes the next
             // history slot, so a later sync reads it back.
-            history.pages[head] = { "current-item-index": head, items: [body as HistorySlot], schema: 1 };
+            history.pages[head] = { "current-item-index": head + 1, items: [body as HistorySlot], schema: 301 };
             history.meta = { latestServerIndex: head + 1 };
           }
           return jsonResponse({ "server-head-index": head + 1, schema: options.commitSchema });
@@ -218,12 +218,12 @@ export function createDefaultHistories(): Record<string, FakeHistory> {
         0: {
           "current-item-index": 0,
           items: [areaSlot],
-          schema: 1,
+          schema: 301,
         },
         1: {
           "current-item-index": 0,
           items: [],
-          schema: 1,
+          schema: 301,
         },
       },
     },
@@ -233,17 +233,17 @@ export function createDefaultHistories(): Record<string, FakeHistory> {
         0: {
           "current-item-index": 1,
           items: [areaSlot, tagAndProjectSlot],
-          schema: 1,
+          schema: 301,
         },
         2: {
           "current-item-index": 4,
           items: [inboxAndTodayTasksSlot, upcomingAndCompletedTasksSlot, tombstoneSlot],
-          schema: 1,
+          schema: 301,
         },
         5: {
           "current-item-index": 4,
           items: [],
-          schema: 1,
+          schema: 301,
         },
       },
     },

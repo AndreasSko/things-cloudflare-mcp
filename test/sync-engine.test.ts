@@ -485,17 +485,17 @@ describe("milestone 6 sync engine", () => {
                 taskSlot("high-water-task-0", "High water 0"),
                 taskSlot("high-water-task-1", "High water 1"),
               ],
-              schema: 1,
+              schema: 301,
             },
             2: {
               "current-item-index": 99,
               items: [taskSlot("high-water-task-2", "High water 2")],
-              schema: 1,
+              schema: 301,
             },
             3: {
               "current-item-index": 99,
               items: [],
-              schema: 1,
+              schema: 301,
             },
           },
         },
@@ -799,12 +799,12 @@ function historyFromSlots(slots: HistorySlot[]) {
       0: {
         "current-item-index": slots.length - 1,
         items: slots,
-        schema: 1,
+        schema: 301,
       },
       [slots.length]: {
         "current-item-index": slots.length - 1,
         items: [],
-        schema: 1,
+        schema: 301,
       },
     },
   };
@@ -816,13 +816,13 @@ function pagedHistory(slots: HistorySlot[]) {
     pages[index] = {
       "current-item-index": index,
       items: [slot],
-      schema: 1,
+      schema: 301,
     };
   });
   pages[slots.length] = {
     "current-item-index": slots.length - 1,
     items: [],
-    schema: 1,
+    schema: 301,
   };
   return {
     meta: { latestServerIndex: slots.length },

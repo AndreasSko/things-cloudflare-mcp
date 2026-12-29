@@ -50,9 +50,12 @@ may already have applied the command. Its outcome remains unknown, and the
 block prevents further live commands. Inspect the task in Things before
 considering another write. Replaying the same command ID never resends it.
 
-The response `schema` field in existing fixtures is 1; the outgoing commit
-header `Schema: 301` is a different value and is not evidence of compatibility.
-Legacy responses may omit the field. This guard cannot detect a semantic change
+Populated and empty history pages have been observed with numeric
+`schema: 301`. Only the items endpoint accepts that value. Schema 1 and
+omitted schemas remain supported. The outgoing commit header alone does
+not establish response compatibility. On sync failure, check
+`lastSync.diagnostics.compatibilityIssue` for the endpoint, failure kind
+and numeric schema (or `absent` / `invalid`). This guard cannot detect a semantic change
 that leaves all observed version markers and envelope shapes unchanged. It is
 not proof of Things 3.26 compatibility.
 

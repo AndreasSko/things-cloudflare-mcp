@@ -130,7 +130,7 @@ export function extractHistoryKeyIds(response: HistoryKeysResponse): string[] {
   if (Array.isArray(response)) {
     return response;
   }
-  return response.keys ?? [];
+  return response.keys === undefined ? [] : response.keys;
 }
 
 // Parsed view of a single (uuid, entry) pair extracted from a slot.
