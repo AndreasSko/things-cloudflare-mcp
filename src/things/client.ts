@@ -86,19 +86,34 @@ interface CommitHistoryResponse {
   "server-head-index"?: unknown;
 }
 
-// Only the existing response-envelope schema in our protocol fixtures is
-// supported. The outbound commit header (301) is not a response schema.
-// Older endpoints omit this field; omission alone is not proof of a change.
-function assertSupportedResponseSchema(response: unknown): void {
+type ResponseKind = "account" | "history_keys" | "metadata" | "page" | "commit";
+
+export interface CompatibilityIssue {
+  endpoint: ResponseKind;
+  problem: "schema" | "envelope" | "entry";
+  schema: number | "absent" | "invalid";
+}
+
+function incompatible(endpoint: ResponseKind, problem: CompatibilityIssue["problem"], response: unknown): never {
+  // Never copy arbitrary strings, identifiers or payloads into diagnostics.
+  const value = response && typeof response === "object" && Object.hasOwn(response, "schema")
+    ? (response as { schema: unknown }).schema : undefined;
+  const schema = value === undefined ? "absent" : typeof value === "number" && Number.isSafeInteger(value) ? value : "invalid";
+  throw new ThingsClientError("Things Cloud response is incompatible", {
+    code: "unsupported_history_schema", compatibilityIssue: { endpoint, problem, schema },
+  });
+}
+
+function assertSupportedResponseSchema(response: unknown, endpoint: ResponseKind): void {
   if (!response || typeof response !== "object" || Array.isArray(response)) {
-    throw new ThingsClientError("Things Cloud response has an unsupported structure", {
-      code: "unsupported_history_schema",
-    });
+    incompatible(endpoint, "envelope", response);
   }
-  if (Object.hasOwn(response, "schema") && (response as { schema?: unknown }).schema !== 1) {
-    throw new ThingsClientError("Things Cloud advertised an unsupported response schema", {
-      code: "unsupported_history_schema",
-    });
+  if (!Object.hasOwn(response, "schema")) return;
+  // Both populated and terminal history pages advertise 301 in production.
+  // This observation does not extend to other endpoints.
+  const schema = (response as { schema: unknown }).schema;
+  if (schema !== 1 && !(endpoint === "page" && schema === 301)) {
+    incompatible(endpoint, "schema", response);
   }
 }
 
@@ -112,6 +127,7 @@ interface ThingsClientOptions {
 }
 
 export class ThingsClientError extends Error {
+  readonly compatibilityIssue: CompatibilityIssue | undefined;
   readonly code: ErrorCode;
   readonly status: number | undefined;
   readonly retryable: boolean;
@@ -122,6 +138,7 @@ export class ThingsClientError extends Error {
   constructor(
     message: string,
     options: {
+      compatibilityIssue?: CompatibilityIssue;
       code: ErrorCode;
       status?: number;
       cause?: unknown;
@@ -130,6 +147,7 @@ export class ThingsClientError extends Error {
   ) {
     super(message, { cause: options.cause });
     this.name = "ThingsClientError";
+    this.compatibilityIssue = options.compatibilityIssue;
     this.code = options.code;
     this.status = options.status;
     this.retryable = isRetryableError(options.code);
@@ -344,7 +362,7 @@ export function createThingsClient(
     const response = await requestJson<AccountVerifyResponse>(
       `/account/${encodeURIComponent(email)}`,
     );
-    assertSupportedResponseSchema(response);
+    assertSupportedResponseSchema(response, "account");
     if (
       typeof response["history-key"] === "string" &&
       response["history-key"].length > 0
@@ -370,8 +388,12 @@ export function createThingsClient(
       }
       throw error;
     }
-    if (!Array.isArray(response)) assertSupportedResponseSchema(response);
-    const keys = extractHistoryKeyIds(response).filter((key) => key.length > 0);
+    if (!Array.isArray(response)) assertSupportedResponseSchema(response, "history_keys");
+    const rawKeys = extractHistoryKeyIds(response);
+    if (!Array.isArray(rawKeys) || rawKeys.some((key) => typeof key !== "string")) {
+      incompatible("history_keys", "envelope", response);
+    }
+    const keys = rawKeys.filter((key) => key.length > 0);
     if (keys.length === 0 && accountHistoryKey !== undefined) {
       return [accountHistoryKey];
     }
@@ -387,15 +409,13 @@ export function createThingsClient(
     const meta = await requestJson<RawHistoryMetaResponse>(
       `/history/${encodeURIComponent(historyId)}`,
     );
-    assertSupportedResponseSchema(meta);
+    assertSupportedResponseSchema(meta, "metadata");
     const latestServerIndex =
       typeof meta["latest-server-index"] === "number"
         ? meta["latest-server-index"]
         : meta["server-head"];
     if (typeof latestServerIndex !== "number") {
-      throw new ThingsClientError("Things Cloud history metadata was invalid", {
-        code: "unsupported_history_schema",
-      });
+      incompatible("metadata", "envelope", meta);
     }
     return { latestServerIndex };
   }
@@ -459,11 +479,9 @@ export function createThingsClient(
       },
     );
 
-    assertSupportedResponseSchema(response);
+    assertSupportedResponseSchema(response, "commit");
     if (typeof response["server-head-index"] !== "number") {
-      throw new ThingsClientError("Things Cloud commit response was invalid", {
-        code: "unsupported_history_schema",
-      });
+      incompatible("commit", "envelope", response);
     }
 
     return { serverHeadIndex: response["server-head-index"] };
@@ -478,11 +496,9 @@ export function createThingsClient(
         String(startIndex),
       )}`,
     );
-    assertSupportedResponseSchema(page);
+    assertSupportedResponseSchema(page, "page");
     if (!Array.isArray(page.items) || typeof page["current-item-index"] !== "number") {
-      throw new ThingsClientError("Things Cloud history page was invalid", {
-        code: "unsupported_history_schema",
-      });
+      incompatible("page", "envelope", page);
     }
     // A changed envelope must not reach the permissive projection.
     for (const slot of page.items) {
@@ -490,9 +506,7 @@ export function createThingsClient(
           Object.values(slot).some(entry => !entry || typeof entry !== "object" ||
             (typeof entry.e !== "number" && typeof entry.e !== "string") ||
             typeof entry.t !== "number" || !entry.p || typeof entry.p !== "object" || Array.isArray(entry.p))) {
-        throw new ThingsClientError("Things Cloud history entry has an unsupported structure", {
-          code: "unsupported_history_schema",
-        });
+        incompatible("page", "entry", page);
       }
     }
     return page;

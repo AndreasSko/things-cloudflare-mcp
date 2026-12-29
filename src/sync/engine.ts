@@ -1,5 +1,5 @@
 import { historyEntryBlockReason, latchWriteCompatibilityBlock } from "./compatibility";
-import { createThingsClient, ThingsClientError, type ThingsClient } from "../things/client";
+import { createThingsClient, ThingsClientError, type ThingsClient, type CompatibilityIssue } from "../things/client";
 import { decodeThingsNote } from "../things/notes";
 import {
   EntityType,
@@ -55,6 +55,7 @@ interface SyncDiagnostics {
     prunedRawHistoryItems: number;
     retainedRawHistoryItems: number;
   };
+  compatibilityIssue?: CompatibilityIssue;
   requests: ThingsClient["diagnostics"];
   unknownItems: number;
 }
@@ -246,6 +247,9 @@ export async function syncNow(
       prunedRawHistoryItems,
       retainedRawHistoryItems,
     });
+    if (error instanceof ThingsClientError && error.compatibilityIssue) {
+      diagnostics.compatibilityIssue = error.compatibilityIssue;
+    }
     finishRun(ctx.storage.sql, {
       diagnostics,
       endIndex: serverIndex,

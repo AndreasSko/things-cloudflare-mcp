@@ -330,12 +330,12 @@ function historyFromSlots(slots: HistorySlot[]) {
       0: {
         "current-item-index": slots.length - 1,
         items: slots,
-        schema: 1,
+        schema: 301,
       },
       [slots.length]: {
         "current-item-index": slots.length - 1,
         items: [],
-        schema: 1,
+        schema: 301,
       },
     },
   };
@@ -347,13 +347,13 @@ function pagedHistory(slots: HistorySlot[]) {
     pages[index] = {
       "current-item-index": index,
       items: [slot],
-      schema: 1,
+      schema: 301,
     };
   });
   pages[slots.length] = {
     "current-item-index": slots.length - 1,
     items: [],
-    schema: 1,
+    schema: 301,
   };
   return {
     meta: { latestServerIndex: slots.length },

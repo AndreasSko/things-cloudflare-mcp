@@ -13,22 +13,22 @@ async function fixture(commitSchema = 1) {
   const history: { meta: { "latest-server-index": number; schema?: number }; pages: Record<number, HistoryPageResponse> } = {
     meta: { "latest-server-index": 1 },
     pages: {
-      0: { "current-item-index": 1, schema: 1, items: [{
+      0: { "current-item-index": 1, schema: 301, items: [{
         first: { t: 0, e: "Task6", p: { tt: "First", tp: 0, ss: 0, st: 1 } },
         second: { t: 0, e: "Task6", p: { tt: "Second", tp: 0, ss: 0, st: 1 } },
       }] },
-      1: { "current-item-index": 1, schema: 1, items: [] },
+      1: { "current-item-index": 1, schema: 301, items: [] },
     },
   };
   const cloud = installFakeThingsCloud({ histories: { "active-history": history }, applyCommits: true, commitSchema });
   const stub = env.ACCOUNT.get(env.ACCOUNT.idFromName(`compatibility-${crypto.randomUUID()}`));
   expect(await sync(stub)).toMatchObject({ ok: true, endIndex: 1 });
 
-  function append(slot: HistorySlot, schema = 1) {
+  function append(slot: HistorySlot, schema = 301) {
     const index = history.meta["latest-server-index"];
     history.meta["latest-server-index"] = index + 1;
     history.pages[index] = { "current-item-index": index + 1, schema, items: [slot] };
-    history.pages[index + 1] = { "current-item-index": index + 1, schema: 1, items: [] };
+    history.pages[index + 1] = { "current-item-index": index + 1, schema: 301, items: [] };
   }
   return { stub, history, cloud, append };
 }
@@ -44,6 +44,20 @@ async function write(stub: Stub, req: WriteToolRequest, dryRun = false) {
 const blocked = { isError: true, error: { code: "write_compatibility_blocked" } };
 
 describe("fail-closed Things Cloud write compatibility", () => {
+  it.each([
+    { historyKeys: ["active-history", null] },
+    { historyKeys: { keys: "active-history" } },
+    { historyKeys: { keys: null } },
+  ])("rejects malformed history-key envelope %# before fallback", async ({ historyKeys }) => {
+    const cloud = installFakeThingsCloud({ historyKeys: historyKeys as unknown as string[] });
+    const stub = env.ACCOUNT.get(env.ACCOUNT.idFromName(crypto.randomUUID()));
+    expect(await write(stub, create("bad-keys"))).toMatchObject(blocked);
+    expect(await diagnostics(stub)).toMatchObject({
+      lastSync: { diagnostics: { compatibilityIssue: { endpoint: "history_keys", problem: "envelope" } } },
+    });
+    expect(cloud.commits).toHaveLength(0);
+  });
+
   it("blocks incompatible history-key discovery before the first write", async () => {
     const historyKeys = { keys: ["active-history"], schema: 2 };
     const cloud = installFakeThingsCloud({ historyKeys });
@@ -68,15 +82,49 @@ describe("fail-closed Things Cloud write compatibility", () => {
     expect(cloud.commits).toHaveLength(1);
   });
 
+  it("replays live-format Task7 and checklist changes and accepts an empty 301 page", async () => {
+    const { stub, append } = await fixture();
+    append({ first: { t: 1, e: "Task7", p: { tt: "Updated" } },
+      child: { t: 0, e: "ChecklistItem3", p: { tt: "Step", ts: ["first"] } } });
+    expect(await sync(stub)).toMatchObject({ ok: true, endIndex: 2, itemsProcessed: 2 });
+    expect(await sync(stub)).toMatchObject({ ok: true, endIndex: 2, itemsProcessed: 0 });
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      expect(sql.exec("SELECT title FROM tasks WHERE id = 'first' AND deleted_at IS NULL").toArray())
+        .toEqual([{ title: "Updated" }]);
+      expect(sql.exec("SELECT title, task_id FROM checklist_items WHERE id = 'child' AND deleted_at IS NULL").toArray())
+        .toEqual([{ title: "Step", task_id: "first" }]);
+    });
+    expect(await diagnostics(stub)).toMatchObject({ writeCompatibility: { blocked: false }, freshness: { fresh: true } });
+  });
+
+  it("keeps legacy schema 1 pages readable", async () => {
+    const { stub, history } = await fixture();
+    history.pages[1]!.schema = 1;
+    expect(await sync(stub)).toMatchObject({ ok: true });
+  });
+
+  it("redacts arbitrary schema strings", async () => {
+    const { stub, history } = await fixture();
+    history.pages[1]!.schema = "private-string" as unknown as number;
+    await sync(stub);
+    const status = await diagnostics(stub);
+    expect(status).toMatchObject({ lastSync: { diagnostics: { compatibilityIssue: {
+      endpoint: "page", problem: "schema", schema: "invalid",
+    } } } });
+    expect(JSON.stringify(status)).not.toContain("private-string");
+  });
+
   it("blocks an advertised new schema before folding or sending a POST, even after a later clean sync", async () => {
     const { stub, cloud, history, append } = await fixture();
     append({ third: { t: 0, e: "Task6", p: { tt: "Third" } } }, 2);
     expect(await write(stub, create("schema-changed"))).toMatchObject(blocked);
     expect(await diagnostics(stub)).toMatchObject({
+      lastSync: { diagnostics: { compatibilityIssue: { endpoint: "page", problem: "schema", schema: 2 } } },
       cursor: { serverIndex: 1 },
       writeCompatibility: { blocked: true, reason: "unsupported_history_schema" },
     });
-    history.pages[1]!.schema = 1;
+    history.pages[1]!.schema = 301;
     expect(await sync(stub)).toMatchObject({ ok: true, endIndex: 2 });
     expect(await write(stub, create("after-clean-sync"))).toMatchObject(blocked);
     expect(cloud.commits).toHaveLength(0);
@@ -87,6 +135,7 @@ describe("fail-closed Things Cloud write compatibility", () => {
     append({ broken: { t: 0, e: "Task6", p: null } } as unknown as HistorySlot);
     expect(await write(stub, create("malformed"))).toMatchObject(blocked);
     expect(await diagnostics(stub)).toMatchObject({
+      lastSync: { diagnostics: { compatibilityIssue: { endpoint: "page", problem: "entry", schema: 301 } } },
       cursor: { serverIndex: 1 },
       writeCompatibility: { blocked: true, reason: "unsupported_history_schema" },
     });
@@ -133,7 +182,7 @@ describe("fail-closed Things Cloud write compatibility", () => {
 
   it("also blocks a schema change announced by the final live-write metadata check", async () => {
     const { stub, history, cloud } = await fixture();
-    history.meta.schema = 2;
+    history.meta.schema = 301;
     const result = await runInDurableObject(stub, (_instance, state) =>
       runLiveWriteTool(state.storage.sql, create("meta-changed"), liveEnv));
     expect(result).toMatchObject(blocked);
